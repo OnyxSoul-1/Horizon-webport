@@ -12,7 +12,29 @@ import "./audio.js"; // before the game's glue, which keeps the AudioContext it 
 // with ?gpu=full to ask for it anyway when you want to compare the two
 // (?safe, the old switch for this, now does the same as the default).
 const gpuQuery = new URLSearchParams(location.search);
-if (navigator.gpu && typeof GPUAdapter !== "undefined" && gpuQuery.get("gpu") !== "full") {
+const gpuMode = gpuQuery.get("gpu");
+if (navigator.gpu && typeof GPUAdapter !== "undefined" && gpuMode !== "full") {
+    // Test-only stronger fallback: some game builds decide whether to use
+    // GPU culling from adapter.features before requesting the device. Hiding
+    // this feature there as well forces those builds down the CPU draw path.
+    // The normal default only strips the requested device feature; ?gpu=compat
+    // tests the stronger fallback without changing the live default.
+    if (gpuMode === "compat") {
+        const featureDescriptor = Object.getOwnPropertyDescriptor(GPUAdapter.prototype, "features");
+        if (featureDescriptor?.get && featureDescriptor.configurable) {
+            Object.defineProperty(GPUAdapter.prototype, "features", {
+                ...featureDescriptor,
+                get() {
+                    const supported = featureDescriptor.get.call(this);
+                    return new Set([...supported].filter((feature) => feature !== "indirect-first-instance"));
+                },
+            });
+            console.info("Horizon GPU test: hiding indirect-first-instance from adapter and device " +
+                "capability checks (?gpu=compat).");
+        } else {
+            console.warn("Horizon GPU test: cannot mask adapter features in this browser.");
+        }
+    }
     const requestDevice = GPUAdapter.prototype.requestDevice;
     GPUAdapter.prototype.requestDevice = async function (desc) {
         if (desc?.requiredFeatures?.includes?.("indirect-first-instance")) {
