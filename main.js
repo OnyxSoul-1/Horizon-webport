@@ -4,6 +4,59 @@
 // keeps the large files for later visits.
 import "./audio.js"; // before the game's glue, which keeps the AudioContext it finds
 
+// The game asks the GPU for indirect draws that start at a given instance
+// (`indirect-first-instance`). Some graphics drivers handle that badly: in
+// the world every block draws black while the menus stay fine. The game
+// also runs — a little slower — on GPUs that don't offer the feature at all,
+// so the device request is rewritten here to leave it out. Open the page
+// with ?gpu=full to ask for it anyway when you want to compare the two
+// (?safe, the old switch for this, now does the same as the default).
+const gpuQuery = new URLSearchParams(location.search);
+if (navigator.gpu && typeof GPUAdapter !== "undefined" && gpuQuery.get("gpu") !== "full") {
+    const requestDevice = GPUAdapter.prototype.requestDevice;
+    GPUAdapter.prototype.requestDevice = async function (desc) {
+        if (desc?.requiredFeatures?.includes?.("indirect-first-instance")) {
+            desc = {
+                ...desc,
+                requiredFeatures: desc.requiredFeatures.filter((f) => f !== "indirect-first-instance"),
+            };
+            console.info("Horizon: leaving out indirect-first-instance, which some graphics " +
+                "drivers draw black blocks with (?gpu=full asks for it anyway).");
+        }
+        try {
+            const info = this.info ?? {};
+            console.info(`Horizon GPU: ${info.vendor || "?"} | ${info.architecture || "?"} | ${info.description || ""}`);
+            console.info(`Horizon GPU requested: ${JSON.stringify(desc?.requiredFeatures ?? [])}`);
+        } catch {}
+        const device = await requestDevice.call(this, desc);
+        // GPU problems the game doesn't report itself go to the console and
+        // to a small note on the page, so they can be read without DevTools.
+        device.addEventListener?.("uncapturederror", (e) =>
+            gpuTrouble(`GPU error: ${e.error?.message ?? e.error}`));
+        device.lost.then((lost) => {
+            if (lost.reason !== "destroyed") {
+                gpuTrouble(`GPU device lost: ${lost.reason}${lost.message ? `: ${lost.message}` : ""}`);
+            }
+        });
+        return device;
+    };
+}
+
+let gpuNote = null;
+function gpuTrouble(text) {
+    console.error(`Horizon: ${text}`);
+    try {
+        if (!gpuNote) {
+            gpuNote = document.createElement("div");
+            gpuNote.style.cssText = "position:fixed;left:8px;bottom:44px;z-index:99999;" +
+                "max-width:min(70vw,560px);background:rgba(120,0,0,.85);color:#fff;" +
+                "font:12px/1.4 monospace;padding:6px 8px;pointer-events:none;white-space:pre-wrap";
+            document.body.appendChild(gpuNote);
+        }
+        gpuNote.textContent = `Graphics problem (the game keeps running):\n${String(text).slice(0, 300)}`;
+    } catch {}
+}
+
 const ROOT = ".local/horizon-client/26.3";
 const status = document.getElementById("status");
 
