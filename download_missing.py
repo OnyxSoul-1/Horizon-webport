@@ -91,7 +91,10 @@ def parse_manifest(content):
             continue
 
         file_path = fields[0]
-        if not file_path.startswith(("assets/", "worldgen/", "biome-parameters/")):
+        # Everything in the manifest with a size of its own: the resource
+        # folders, plus horizon-sprites.cache (the game rebuilds it when it
+        # is missing, but then every visit pays for that).
+        if not file_path.startswith(("assets/", "worldgen/", "biome-parameters/", "horizon-sprites.cache")):
             continue
 
         expected_size = int(fields[1])
