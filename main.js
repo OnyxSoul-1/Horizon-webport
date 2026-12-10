@@ -14,36 +14,38 @@ import "./audio.js"; // before the game's glue, which keeps the AudioContext it 
 const gpuQuery = new URLSearchParams(location.search);
 const gpuMode = gpuQuery.get("gpu");
 if (navigator.gpu && typeof GPUAdapter !== "undefined" && gpuMode !== "full") {
-    // Test-only stronger fallback: some game builds decide whether to use
-    // GPU culling from adapter.features before requesting the device. Hiding
-    // this feature there as well forces those builds down the CPU draw path.
-    // The normal default only strips the requested device feature; ?gpu=compat
-    // tests the stronger fallback without changing the live default.
-    if (gpuMode === "compat") {
+    // Test-only compatibility modes: some game builds choose their culling
+    // path from adapter.features before requesting a device. Hiding features
+    // there forces those builds down a more conservative renderer path.
+    // The default remains the existing device-request workaround; these modes
+    // are opt-in so we can compare paths without changing normal play.
+    const blockedFeatures = gpuMode === "compat2"
+        ? ["indirect-first-instance", "shader-early-depth-test"]
+        : ["indirect-first-instance"];
+    if (gpuMode === "compat" || gpuMode === "compat2") {
         const featureDescriptor = Object.getOwnPropertyDescriptor(GPUAdapter.prototype, "features");
         if (featureDescriptor?.get && featureDescriptor.configurable) {
             Object.defineProperty(GPUAdapter.prototype, "features", {
                 ...featureDescriptor,
                 get() {
                     const supported = featureDescriptor.get.call(this);
-                    return new Set([...supported].filter((feature) => feature !== "indirect-first-instance"));
+                    return new Set([...supported].filter((feature) => !blockedFeatures.includes(feature)));
                 },
             });
-            console.info("Horizon GPU test: hiding indirect-first-instance from adapter and device " +
-                "capability checks (?gpu=compat).");
+            console.info(`Horizon GPU test: hiding ${blockedFeatures.join(", ")} from adapter and device capability checks (?gpu=${gpuMode}).`);
         } else {
             console.warn("Horizon GPU test: cannot mask adapter features in this browser.");
         }
     }
     const requestDevice = GPUAdapter.prototype.requestDevice;
     GPUAdapter.prototype.requestDevice = async function (desc) {
-        if (desc?.requiredFeatures?.includes?.("indirect-first-instance")) {
+        const requested = desc?.requiredFeatures;
+        if (requested?.some?.((feature) => blockedFeatures.includes(feature))) {
             desc = {
                 ...desc,
-                requiredFeatures: desc.requiredFeatures.filter((f) => f !== "indirect-first-instance"),
+                requiredFeatures: requested.filter((feature) => !blockedFeatures.includes(feature)),
             };
-            console.info("Horizon: leaving out indirect-first-instance, which some graphics " +
-                "drivers draw black blocks with (?gpu=full asks for it anyway).");
+            console.info(`Horizon GPU test: leaving out ${blockedFeatures.join(", ")} from device request (?gpu=${gpuMode || "default"}).`);
         }
         try {
             const info = this.info ?? {};
